@@ -1,0 +1,329 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Nebula Cosmic Engine</title>
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <div id="ui">
+      <div class="card">
+        <button id="mic-btn">🎙️ Activate Voice Link</button>
+        <div class="voice-status" id="status-indicator">● Standby</div>
+        <span id="current-template">Shape: Cube</span>
+        <div id="transcript">Waiting for activation...</div>
+        <div class="hints">
+          🗣️ Say: <b>Circle, Star, Triangle, Square, Torus, Spiral, DNA</b
+          ><br />
+          🤘 Gestures: <br />
+          - <b>Fist:</b> Cube <br />
+          - <b>Peace Sign:</b> Triangle <br />
+          - <b>Thumbs Up:</b> Spiral <br />
+          - <b>Open Palm:</b> Torus
+        </div>
+      </div>
+    </div>
+    <video id="video-preview" autoplay></video>
+    <div id="container"></div>
+
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js"></script>
+
+    <script id="vertexShader" type="x-shader/x-vertex">
+      uniform float uTime;
+      uniform float uExpansion;
+      uniform float uTemplate;
+      uniform float uPulse;
+      uniform vec3 uHandPos;
+      attribute vec4 aRandom;
+      varying vec3 vColor;
+      #define PI 3.14159265359
+
+      mat2 rotate(float a) {
+          float s = sin(a), c = cos(a);
+          return mat2(c, -s, s, c);
+      }
+
+      vec3 getPos(float id, vec4 r) {
+          if(id < 0.5) return (r.xyz - 0.5) * 35.0; // CUBE
+          if(id < 1.5) { // HEART
+              float t = r.x * PI * 2.0;
+              return vec3(16.0*pow(sin(t),3.0), 13.0*cos(t)-5.0*cos(2.0*t)-2.0*cos(3.0*t)-cos(4.0*t), r.z*3.0) * 0.9;
+          }
+          if(id < 2.5) { // STAR
+              float t = r.x * PI * 2.0;
+              float r_s = 12.0 * (1.2 + 0.8 * sin(5.0 * t));
+              return vec3(cos(t)*r_s, sin(t)*r_s, r.z*4.0);
+          }
+          if(id < 3.5) { // CIRCLE
+              float t = r.x * PI * 2.0;
+              return vec3(cos(t)*25.0, sin(t)*25.0, (r.y-0.5)*2.0);
+          }
+          if(id < 4.5) { // TRIANGLE
+              float t = floor(r.x * 3.0) * (PI * 2.0 / 3.0) + PI/2.0;
+              vec3 p1 = vec3(cos(t)*25.0, sin(t)*25.0, 0.0);
+              vec3 p2 = vec3(cos(t + PI*2.0/3.0)*25.0, sin(t + PI*2.0/3.0)*25.0, 0.0);
+              return mix(p1, p2, r.y);
+          }
+          if(id < 5.5) { // SQUARE
+              float side = floor(r.x * 4.0);
+              float t = r.y * 40.0 - 20.0;
+              if(side == 0.0) return vec3(t, 20.0, 0.0);
+              if(side == 1.0) return vec3(t, -20.0, 0.0);
+              if(side == 2.0) return vec3(20.0, t, 0.0);
+              return vec3(-20.0, t, 0.0);
+          }
+          if(id < 6.5) { // SIGN (ZODIAC CLOUD)
+              float rad = r.x * 30.0;
+              float ang = r.y * PI * 2.0 + uTime * 0.2;
+              return vec3(cos(ang)*rad, sin(ang)*rad, (r.z-0.5)*60.0);
+          }
+          if(id < 7.5) { // DNA
+              float h = (r.x - 0.5) * 40.0; float s = (r.y > 0.5) ? 0.0 : PI;
+              return vec3(cos(h*0.5+s)*10.0, h, sin(h*0.5+s)*10.0);
+          }
+          if(id < 8.5) { // TORUS
+              float u = r.x * PI * 2.0;
+              float v = r.y * PI * 2.0;
+              float R = 20.0;
+              float tube = 6.0;
+              return vec3((R + tube * cos(v)) * cos(u), (R + tube * cos(v)) * sin(u), tube * sin(v));
+          }
+          // SPIRAL
+          float t = r.x * 60.0;
+          return vec3(cos(t) * r.y * 20.0, (r.x - 0.5) * 40.0, sin(t) * r.y * 20.0);
+      }
+
+      void main() {
+          vec3 target = getPos(uTemplate, aRandom);
+
+          // Add global rotation
+          target.xz *= rotate(uTime * 0.3);
+          target.xy *= rotate(uTime * 0.15);
+
+          vec3 pos = target * (1.0 + uExpansion * 2.5);
+          float d = distance(pos, uHandPos);
+          pos += normalize(uHandPos - pos) * (25.0 / (d + 0.1));
+          vec3 baseCol = 0.5 + 0.5 * cos(uTime + vec3(0,2,4) + uTemplate);
+          vColor = mix(baseCol, vec3(1.0), uPulse);
+          vec4 mvPosition = modelViewMatrix * vec4(pos, 1.0);
+          gl_PointSize = (50.0 / -mvPosition.z);
+          gl_Position = projectionMatrix * mvPosition;
+      }
+    </script>
+
+    <script id="fragmentShader" type="x-shader/x-fragment">
+      varying vec3 vColor;
+      void main() {
+          if(distance(gl_PointCoord, vec2(0.5)) > 0.5) discard;
+          gl_FragColor = vec4(vColor, 0.8);
+      }
+    </script>
+
+    <script>
+      let scene, camera, renderer, material;
+      let pulseVal = 0;
+      const particleCount = 25000;
+
+      // --- ENHANCED VOICE ENGINE ---
+      const SpeechRecognition =
+        window.SpeechRecognition || window.webkitSpeechRecognition;
+      let recognition = null;
+      let isListening = false;
+
+      const shapeMap = {
+        cube: 0,
+        heart: 1,
+        star: 2,
+        circle: 3,
+        triangle: 4,
+        square: 5,
+        sign: 6,
+        zodiac: 6,
+        dna: 7,
+        torus: 8,
+        spiral: 9,
+      };
+
+      if (SpeechRecognition) {
+        recognition = new SpeechRecognition();
+        recognition.continuous = true;
+        recognition.interimResults = true;
+
+        recognition.onresult = (event) => {
+          let transcript = "";
+          for (let i = event.resultIndex; i < event.results.length; i++) {
+            transcript += event.results[i][0].transcript.toLowerCase();
+          }
+          document.getElementById("transcript").innerText = `"${transcript
+            .split(" ")
+            .pop()}"`;
+
+          for (let key in shapeMap) {
+            if (transcript.includes(key)) {
+              if (material.uniforms.uTemplate.value !== shapeMap[key]) {
+                switchShape(shapeMap[key], key.toUpperCase());
+              }
+            }
+          }
+        };
+
+        recognition.onerror = (e) => {
+          console.error("Speech Recognition Error:", e.error);
+          document.getElementById("transcript").innerText = "Error: " + e.error;
+        };
+
+        recognition.onend = () => {
+          if (isListening) recognition.start(); // Auto-restart only if purposefully activated
+        };
+      } else {
+        document.getElementById("transcript").innerText =
+          "Speech API not supported in this browser.";
+      }
+
+      // Voice Activation Button Logic
+      document.getElementById("mic-btn").addEventListener("click", () => {
+        if (!recognition) return;
+        if (!isListening) {
+          recognition.start();
+          isListening = true;
+          document.getElementById("mic-btn").innerText = "🛑 Stop Voice Link";
+          document.getElementById("mic-btn").style.background = "#ff007a";
+          document.getElementById("status-indicator").innerText =
+            "● Live Cosmic Link";
+          document.getElementById("status-indicator").style.color = "#00ff88";
+          document.getElementById("transcript").innerText =
+            "Listening for signs...";
+        } else {
+          recognition.stop();
+          isListening = false;
+          document.getElementById("mic-btn").innerText =
+            "🎙️ Activate Voice Link";
+          document.getElementById("mic-btn").style.background = "#00d4ff";
+          document.getElementById("status-indicator").innerText = "● Standby";
+          document.getElementById("status-indicator").style.color = "#ffaa00";
+          document.getElementById("transcript").innerText =
+            "Voice link suspended.";
+        }
+      });
+
+      function switchShape(id, name) {
+        if (material.uniforms.uTemplate.value === id) return;
+        material.uniforms.uTemplate.value = id;
+        document.getElementById("current-template").innerText =
+          "Shape: " + name;
+        pulseVal = 1.0;
+      }
+
+      function init() {
+        scene = new THREE.Scene();
+        camera = new THREE.PerspectiveCamera(
+          75,
+          window.innerWidth / window.innerHeight,
+          0.1,
+          1000
+        );
+        camera.position.z = 85;
+        renderer = new THREE.WebGLRenderer({ antialias: false });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        document.getElementById("container").appendChild(renderer.domElement);
+
+        const geo = new THREE.BufferGeometry();
+        const rands = new Float32Array(particleCount * 4);
+        for (let i = 0; i < particleCount * 4; i++) rands[i] = Math.random();
+        geo.setAttribute("aRandom", new THREE.BufferAttribute(rands, 4));
+        geo.setAttribute(
+          "position",
+          new THREE.BufferAttribute(new Float32Array(particleCount * 3), 3)
+        );
+
+        material = new THREE.ShaderMaterial({
+          uniforms: {
+            uTime: { value: 0 },
+            uExpansion: { value: 0 },
+            uTemplate: { value: 0 },
+            uHandPos: { value: new THREE.Vector3() },
+            uPulse: { value: 0 },
+          },
+          vertexShader: document.getElementById("vertexShader").textContent,
+          fragmentShader: document.getElementById("fragmentShader").textContent,
+          transparent: true,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        });
+        scene.add(new THREE.Points(geo, material));
+      }
+
+      function onResults(res) {
+        if (res.multiHandLandmarks && res.multiHandLandmarks.length > 0) {
+          const h = res.multiHandLandmarks[0];
+          material.uniforms.uHandPos.value.lerp(
+            new THREE.Vector3(-(h[0].x - 0.5) * 100, -(h[0].y - 0.5) * 80, 0),
+            0.3
+          );
+
+          // Finger logic
+          const isUp = (i) => h[i].y < h[i - 2].y;
+          const thumb = h[4].y < h[3].y && h[4].x < h[3].x; // Simple thumb up check
+          const index = isUp(8),
+            middle = isUp(12),
+            ring = isUp(16),
+            pinky = isUp(20);
+
+          // NEW SIGN GESTURES
+          if (index && middle && !ring && !pinky)
+            switchShape(4, "TRIANGLE (PEACE)");
+          else if (!index && !middle && !ring && !pinky && !thumb)
+            switchShape(0, "CUBE (FIST)");
+          else if (index && middle && ring && pinky)
+            switchShape(8, "TORUS (OPEN PALM)");
+          else if (thumb && !index && !middle && !ring && !pinky)
+            switchShape(9, "SPIRAL (THUMBS UP)");
+
+          // Pinch Expansion
+          const pinch = Math.hypot(h[4].x - h[8].x, h[4].y - h[8].y);
+          material.uniforms.uExpansion.value = THREE.MathUtils.lerp(
+            material.uniforms.uExpansion.value,
+            pinch < 0.05 ? 1.6 : 0,
+            0.2
+          );
+        }
+      }
+
+      const hands = new Hands({
+        locateFile: (f) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${f}`,
+      });
+      hands.setOptions({
+        maxNumHands: 1,
+        modelComplexity: 0,
+        minDetectionConfidence: 0.6,
+      });
+      hands.onResults(onResults);
+
+      const video = document.getElementById("video-preview");
+      new Camera(video, {
+        onFrame: async () => await hands.send({ image: video }),
+        width: 480,
+        height: 360,
+      }).start();
+
+      init();
+      function animate(t) {
+        requestAnimationFrame(animate);
+        pulseVal *= 0.9;
+        material.uniforms.uPulse.value = pulseVal;
+        material.uniforms.uTime.value = t * 0.001;
+        renderer.render(scene, camera);
+      }
+      animate(0);
+
+      window.addEventListener("resize", () => {
+        camera.aspect = window.innerWidth / window.innerHeight;
+        camera.updateProjectionMatrix();
+        renderer.setSize(window.innerWidth, window.innerHeight);
+      });
+    </script>
+  </body>
+</html>
